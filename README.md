@@ -217,6 +217,13 @@ python3 tests/mock_test.py   # mock WS 网关 + mock HTTP API，假凭证，31 �
 被动预算转主动/模糊失败不重发/幂等/富媒体/token 刷新/watch 与 keeper 行为。
 测试使用临时目录，不触碰真实凭证与线上服务。
 
+## 文档
+
+- [使用说明](docs/使用说明.md)：从创建机器人到绑定主人的完整步骤
+- [常见问题](docs/常见问题.md)：个人主体、IP 白名单、不回消息排查、多用户、群聊等
+- [安全与隐私](docs/安全与隐私.md)：凭证、白名单、通道隔离与平台规则
+- [贡献指南](docs/贡献指南.md)：Issue / PR 约定
+
 ## 许可证
 
 [MIT](LICENSE) © 2027 Liao Boxuan
