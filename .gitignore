@@ -1,0 +1,32 @@
+# 凭证与运行状态（绝不提交）
+credentials.json
+owner.json
+token-cache.json
+seen_ids.json
+send_ledger.json
+passive_budget.json
+gateway_session.json
+unknown_senders.json
+gateway_alert.json
+bind-status.txt
+gateway.pid
+logs/
+media/
+
+# 队列与心跳（若状态目录放在仓库内）
+qq-pending.json
+qq-processing.json
+qq-pending.corrupt-*.json
+qq-gateway-heartbeat
+qq-watch-heartbeat
+qq-watch.lock
+qq-alert-reported
+
+# 扫码二维码图片
+*.png
+
+# 依赖与缓存
+node_modules/
+venv/
+__pycache__/
+*.pyc
