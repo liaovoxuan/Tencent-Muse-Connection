@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""QQ 官方机器人客户端（Tencent-Muse-Connection，QQ 通道适配器）。
+"""QQ 官方机器人客户端（Muse 双通道接入，QQ 侧）。
 
-单文件薄客户端，模式参考微信 iLink 桥：网关守护进程收事件 -> 白名单/去重 ->
-原子写 pending 队列 -> watch 脚本唤醒 worker（唤醒后端可插拔，见
-wake-backend.sh）-> worker 调本脚本 send 回复。
-与其他通道完全隔离：独立目录、独立凭证、独立队列、独立白名单。
+单文件薄客户端，模式仿微信 iLink 桥：网关守护进程收事件 -> 白名单/去重 ->
+原子写 pending 队列 -> hook 唤醒 worker -> worker 调本脚本 send 回复。
+与微信侧完全隔离：独立目录、独立凭证、独立队列、独立白名单。
 
 子命令：
-  gateway   WebSocket 网关守护（长连接、自动重连）
+  gateway   WebSocket 网关守护（长连接、自动重连；正式启用前不要常驻）
   send      发送文本（被动回复优先，预算超限/过期自动改主动）
   send-media 发送富媒体（先上传取 file_info 再发）
   health    健康检查（只读）
@@ -340,7 +339,8 @@ async def gateway_once(url, session):
     from websockets.exceptions import ConnectionClosed
 
     token = TOKENS.get()
-    async with websockets.connect(url, max_size=8 * 1024 * 1024) as ws:
+    async with websockets.connect(url, max_size=8 * 1024 * 1024,
+                                      open_timeout=15, ping_interval=None) as ws:
         hello = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
         if hello.get("op") != 10:
             raise RuntimeError(f"期望 Hello(op10)，收到 op={hello.get('op')}")
@@ -373,6 +373,7 @@ async def gateway_once(url, session):
                     await ws.close(code=4000, reason="heartbeat ack timeout")
                     return
                 await ws.send(json.dumps({"op": 1, "d": state["seq"]}))
+                HEARTBEAT_FILE.touch()
 
         hb_task = asyncio.create_task(heartbeat())
         try:
@@ -423,10 +424,14 @@ async def gateway_loop(max_reconnects=None):
     attempt = 0
     while True:
         try:
+            log_event("gateway_connect_attempt", attempt=attempt + 1)
             if GATEWAY_URL_OVERRIDE:
                 url = GATEWAY_URL_OVERRIDE
             else:
-                status, resp = api_call("GET", "/gateway/bot")
+                status, resp = await asyncio.wait_for(
+                    asyncio.get_event_loop().run_in_executor(
+                        None, api_call, "GET", "/gateway/bot"),
+                    timeout=30)
                 if status != 200 or not resp.get("url"):
                     raise RuntimeError(f"获取网关地址失败 status={status} resp={resp}")
                 url = resp["url"]
