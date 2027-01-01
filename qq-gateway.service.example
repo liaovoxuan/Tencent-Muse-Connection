@@ -1,0 +1,27 @@
+# QQ 网关 systemd unit 模板：改好路径后复制到 /etc/systemd/system/qq-gateway.service，
+# 并在数据目录留一份备份（/etc 不随 VM 替换保留，keeper 会从备份恢复）。
+# 出网注意：systemd 服务不继承 agent shell 的代理环境。若环境必须经代理出网，
+# 在下面显式写免密代理地址（带密码的代理绝不能写进 unit）；
+# 若报 SSL: WRONG_VERSION_NUMBER 而手动命令正常，就是代理没进 unit。
+[Unit]
+Description=QQ official bot gateway (Tencent-Muse-Connection)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/USER/qq-bot-data
+Environment=QQ_DATA_DIR=/home/USER/qq-bot-data
+Environment=QQ_STATE_DIR=/home/USER/hooks/state
+# Environment=https_proxy=http://<免密代理地址:端口>
+# Environment=http_proxy=http://<免密代理地址:端口>
+# Environment=HTTPS_PROXY=http://<免密代理地址:端口>
+# Environment=HTTP_PROXY=http://<免密代理地址:端口>
+ExecStart=/home/USER/qq-bot-data/venv/bin/python /home/USER/qq-bot-data/qq.py gateway
+Restart=always
+RestartSec=3
+StandardOutput=append:/home/USER/qq-bot-data/logs/gateway-stdout.log
+StandardError=append:/home/USER/qq-bot-data/logs/gateway-stdout.log
+
+[Install]
+WantedBy=multi-user.target
