@@ -340,7 +340,7 @@ async def gateway_once(url, session):
 
     token = TOKENS.get()
     async with websockets.connect(url, max_size=8 * 1024 * 1024,
-                                      open_timeout=15, ping_interval=None) as ws:
+                                      open_timeout=15, close_timeout=5, ping_interval=15, ping_timeout=10) as ws:
         hello = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
         if hello.get("op") != 10:
             raise RuntimeError(f"期望 Hello(op10)，收到 op={hello.get('op')}")
@@ -367,15 +367,27 @@ async def gateway_once(url, session):
 
         async def heartbeat():
             while True:
-                await asyncio.sleep(interval)
+                await asyncio.sleep(min(interval, 15))  # 高频心跳保活代理隧道
                 if time.time() - state["last_ack"] > interval * 2.5:
                     log_event("gateway_heartbeat_ack_timeout")
-                    await ws.close(code=4000, reason="heartbeat ack timeout")
+                    await asyncio.wait_for(ws.close(code=4000, reason="heartbeat ack timeout"), timeout=5)
                     return
-                await ws.send(json.dumps({"op": 1, "d": state["seq"]}))
+                await asyncio.wait_for(ws.send(json.dumps({"op": 1, "d": state["seq"]})), timeout=10)
                 HEARTBEAT_FILE.touch()
+                _PROGRESS["ts"] = time.time()
+
+        async def rotate():
+            # 主动轮换：代理隧道寿命约 3-6 分钟，提前优雅重连避免被掐
+            await asyncio.sleep(100)
+            session["_rotate"] = True
+            log_event("gateway_proactive_rotate")
+            try:
+                await asyncio.wait_for(ws.close(code=4000, reason="proactive rotate"), timeout=5)
+            except Exception:
+                pass
 
         hb_task = asyncio.create_task(heartbeat())
+        rotate_task = asyncio.create_task(rotate())
         try:
             async for raw in ws:
                 payload = json.loads(raw)
@@ -385,16 +397,17 @@ async def gateway_once(url, session):
                     session["seq"] = payload["s"]
                 STATE_DIR.mkdir(parents=True, exist_ok=True)
                 HEARTBEAT_FILE.touch()
+                _PROGRESS["ts"] = time.time()
                 if op == 11:      # Heartbeat ACK
                     state["last_ack"] = time.time()
                 elif op == 7:     # 服务端要求重连 -> Resume
                     log_event("gateway_reconnect_requested")
-                    await ws.close(code=4000, reason="server reconnect")
+                    await asyncio.wait_for(ws.close(code=4000, reason="server reconnect"), timeout=5)
                     break
                 elif op == 9:     # Invalid Session -> 重新 Identify
                     log_event("gateway_invalid_session")
                     session.clear()
-                    await ws.close(code=4000, reason="invalid session")
+                    await asyncio.wait_for(ws.close(code=4000, reason="invalid session"), timeout=5)
                     break
                 elif op == 0:     # Dispatch
                     t, d = payload.get("t"), payload.get("d") or {}
@@ -406,8 +419,9 @@ async def gateway_once(url, session):
                         log_event("gateway_resumed")
                     else:
                         # 事件处理（含附件下载）可能阻塞，放线程池
-                        await asyncio.get_event_loop().run_in_executor(
-                            None, handle_event, t, d)
+                        await asyncio.wait_for(
+                            asyncio.get_event_loop().run_in_executor(
+                                None, handle_event, t, d), timeout=60)
                         atomic_write_json(SESSION_FILE, session)
         except ConnectionClosed as e:
             code = e.code or 1006
@@ -415,15 +429,37 @@ async def gateway_once(url, session):
             return code
         finally:
             hb_task.cancel()
+            rotate_task.cancel()
     return 1000
+
+
+_PROGRESS = {"ts": time.time()}
+
+
+def _watchdog():
+    """进程级看门狗：事件循环/重连路径卡死超过阈值直接退出，
+    交给 systemd Restart=always 或 keeper 拉起新进程。"""
+    import threading
+
+    def run():
+        while True:
+            time.sleep(15)
+            if time.time() - _PROGRESS["ts"] > 45:
+                log_event("gateway_watchdog_exit",
+                          stale_sec=int(time.time() - _PROGRESS["ts"]))
+                os._exit(3)
+
+    threading.Thread(target=run, daemon=True, name="qq-watchdog").start()
 
 
 async def gateway_loop(max_reconnects=None):
     """常驻网关：指数退避重连；4914/4915 停连告警；4006/4007/4900-4913 重 Identify。"""
     session = read_json(SESSION_FILE, {})
+    _watchdog()
     attempt = 0
     while True:
         try:
+            _PROGRESS["ts"] = time.time()
             log_event("gateway_connect_attempt", attempt=attempt + 1)
             if GATEWAY_URL_OVERRIDE:
                 url = GATEWAY_URL_OVERRIDE
@@ -456,7 +492,7 @@ async def gateway_loop(max_reconnects=None):
         if max_reconnects is not None and attempt > max_reconnects:
             log_event("gateway_max_reconnects_reached", attempts=attempt)
             return
-        delay = min(60, 2 ** min(attempt, 6)) + random.uniform(0, 1)
+        delay = 0.5 if session.pop('_rotate', None) else min(10, 2 ** min(attempt, 4)) + random.uniform(0, 1)
         log_event("gateway_reconnect_wait", attempt=attempt, delay=round(delay, 1), code=code)
         await asyncio.sleep(delay)
 

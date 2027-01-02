@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# QQ 网关进程恢复检查（dispatch 式，仅文件，未接入现有 dispatch，未启用）。
-# 未来启用方式二选一（需 Wong 确认后）：
-#   a) 独立 hook 每 2 分钟跑本脚本；
-#   b) 在现有 dispatch 节奏里加一段调用（改微信侧文件，需单独批准，第一期不做）。
+# QQ 网关进程恢复检查。推荐由 systemd timer（qq-keeper.timer）每分钟在 VM 内运行，
+# 不依赖外部定时任务或 agent 轮询；hook/cron 只作换机后的首次恢复兜底。
 # 行为：网关心跳新鲜 -> 静默；心跳过期且 QQ_GATEWAY_ENABLED=1 且有凭证 -> 拉起网关；
 #       未启用/无凭证 -> 只报告，不启动任何进程。
 set -euo pipefail
@@ -10,6 +8,13 @@ umask 077
 
 DATA_DIR=${QQ_DATA_DIR:-$HOME/qq-bot-data}
 STATE_DIR=${QQ_STATE_DIR:-$HOME/hooks/state}
+# 自愈 systemd timer：/etc 随 VM 替换丢失时，从数据目录备份恢复每分钟 keeper 定时器，
+# 外部唤醒只需成功一次，后续恢复由 VM 内 timer 接管。
+if command -v systemctl >/dev/null 2>&1 && [ -f "$DATA_DIR/qq-keeper.timer" ] && [ ! -f /etc/systemd/system/qq-keeper.timer ]; then
+  cp "$DATA_DIR/qq-keeper.service" "$DATA_DIR/qq-keeper.timer" /etc/systemd/system/ 2>/dev/null || true
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now qq-keeper.timer >/dev/null 2>&1 || true
+fi
 NOW=$(date +%s)
 HB="$STATE_DIR/qq-gateway-heartbeat"
 MAX_AGE=${QQ_GATEWAY_MAX_AGE:-180}

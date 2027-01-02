@@ -24,4 +24,4 @@ StandardOutput=append:/home/USER/qq-bot-data/logs/gateway-stdout.log
 StandardError=append:/home/USER/qq-bot-data/logs/gateway-stdout.log
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

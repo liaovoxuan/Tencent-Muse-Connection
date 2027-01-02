@@ -1,0 +1,13 @@
+# QQ 网关 keeper systemd service 模板：改好路径后复制到 /etc/systemd/system/qq-keeper.service，
+# 并在数据目录留一份备份（/etc 不随 VM 替换保留，keeper 会从备份恢复）。
+# 配合 qq-keeper.timer 每分钟跑一次恢复检查，全部在 VM 内完成，不依赖外部定时任务。
+[Unit]
+Description=QQ gateway keeper check (Tencent-Muse-Connection)
+
+[Service]
+Type=oneshot
+Environment=QQ_DATA_DIR=/home/USER/qq-bot-data
+Environment=QQ_STATE_DIR=/home/USER/hooks/state
+Environment=QQ_GATEWAY_ENABLED=1
+Environment=QQ_GATEWAY_MAX_AGE=90
+ExecStart=/bin/bash /home/USER/qq-bot-data/qq-keeper.sh

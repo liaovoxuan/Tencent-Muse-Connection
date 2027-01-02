@@ -1,0 +1,14 @@
+# QQ 网关 keeper 定时器模板：复制到 /etc/systemd/system/qq-keeper.timer，
+# 数据目录留备份，然后 systemctl enable --now qq-keeper.timer。
+# 注意 WantedBy=default.target：部分云电脑 guest 只启动 default.target，
+# 写 multi-user.target 会导致开机自启动实际不生效（2027-01-02 实测）。
+[Unit]
+Description=Run QQ gateway keeper every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=default.target
